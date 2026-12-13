@@ -19,6 +19,9 @@ import { fileURLToPath } from 'node:url';
 import { buildDossier } from './vendor/makefun-game.ts';
 import { DOSSIER_MAX_BYTES, DOSSIER_MAX_IMAGES, DossierError, GAME_PATH_MAX_BYTES, INDEX_HTML_MAX_BYTES, type DossierCaps } from './vendor/makefun-game.ts';
 
+// TIDELIGHT LEDGER entrypoint: hands in the tide-migration fishing game
+// (8 waters, 96 species, 24 baits, 12 rods, 36 contracts, 8 boss fish).
+console.log('TIDELIGHT LEDGER — the tide writes the map');
 const here = fileURLToPath(new URL('.', import.meta.url));
 const out = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 
