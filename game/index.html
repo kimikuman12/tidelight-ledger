@@ -1,0 +1,429 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<title>TIDELIGHT LEDGER — the tide writes the map</title>
+<style>html,body{margin:0;background:#07182b;height:100%}canvas{display:block;margin:0 auto;max-width:100vw;max-height:100vh}</style>
+</head><body>
+<canvas id="game" width="1280" height="720" aria-label="Tidelight Ledger fishing game"></canvas>
+<script>
+"use strict";
+/* TIDELIGHT LEDGER
+   Twist: every cast advances the tide clock one tide-hour. Species migrate
+   between depth zones as the tide phase changes, so the best water, depth
+   and bait change every hour. Read the tide chart, or catch only commons.
+   Content: 8 waters x 12 species = 96 species, 24 baits, 12 rods,
+   36 contracts, 8 legendary boss fish, 6 weathers, 5 rarities, 4 depths. */
+const W = 1280, H = 720;
+const TIDE_HOURS = 24, SPECIES_PER_WATER = 12, CONTRACT_COUNT = 36;
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+const params = new URLSearchParams(location.search);
+const DEMO_SCREEN = params.get("screen"); // map | fish | catch | log
+const DEMO = !!DEMO_SCREEN;
+
+/* ---------------- content tables ---------------- */
+const DEPTHS = [
+  {name:"Shallow",  x0:360,  x1:590,  color:"rgba(94,209,255,0.10)"},
+  {name:"Midwater", x0:590,  x1:820,  color:"rgba(46,150,255,0.12)"},
+  {name:"Deep",     x0:820,  x1:1050, color:"rgba(20,90,200,0.16)"},
+  {name:"Abyss",    x0:1050, x1:1280, color:"rgba(8,30,90,0.30)"}
+];
+const RARITIES = [
+  {name:"Common",    color:"#cfe8ff", weight:52, value:1},
+  {name:"Uncommon",  color:"#7fe0a8", weight:26, value:2.2},
+  {name:"Rare",      color:"#5db9ff", weight:13, value:4.5},
+  {name:"Epic",      color:"#c792ff", weight:6,  value:9},
+  {name:"Legendary", color:"#ffd166", weight:3,  value:20}
+];
+const WEATHERS = [
+  {name:"Clear", icon:"☀", bite:1.0,  note:"Glassy water. Honest bites."},
+  {name:"Breeze",icon:"≋", bite:1.08, note:"Ripples hide the line."},
+  {name:"Fog",   icon:"☁", bite:0.9,  note:"Slow, shy bites in the murk."},
+  {name:"Rain",  icon:"☂", bite:1.18, note:"Rain wakes the shallows."},
+  {name:"Storm", icon:"⚡", bite:1.3,  note:"Dangerous water, fearless fish."},
+  {name:"Aurora",icon:"✦", bite:1.22, note:"Strange light, stranger fish."}
+];
+const WATERS = [
+  {name:"Embermere Lake",       kind:"Volcanic caldera",  hue:"#ff7a3c", sky:["#2b1a2e","#7a3b2e"], boss:"Pyreheart",
+   speciesNames:["Ashfin Minnow","Cinder Dace","Basalt Perch","Ember Trout","Obsidian Pike","Magma Koi","Sulfur Guppy","Pumice Carp","Lava Eel","Crackle Bass","Smoke Salmon","Pyre Sturgeon"]},
+  {name:"Saltglass Bay",        kind:"Mirror-flat estuary",hue:"#57c7e3", sky:["#123a5c","#3f7ea6"], boss:"The Glass Leviathan",
+   speciesNames:["Mirror Sprat","Brine Mullet","Glass Anchovy","Tidepool Goby","Salt Herring","Pearl Sardine","Foam Flounder","Kelp Seahorse","Drift Mackerel","Lagoon Ray","Silver Tarpon","Prism Marlin"]},
+  {name:"Verdant Fen",          kind:"Flooded forest",    hue:"#69d97a", sky:["#10301f","#2e6b45"], boss:"Mother Root",
+   speciesNames:["Moss Minnow","Fern Dace","Bog Perch","Alder Trout","Root Pike","Lily Koi","Peat Guppy","Sedge Carp","Mud Eel","Canopy Bass","Leaf Salmon","Oldgrowth Sturgeon"]},
+  {name:"Moonlit Quarry",       kind:"Flooded stone pit", hue:"#b9a7ff", sky:["#141433","#3a3a6e"], boss:"The Moon Beneath Stone",
+   speciesNames:["Pale Minnow","Chalk Dace","Slate Perch","Lunar Trout","Flint Pike","Opal Koi","Dust Guppy","Granite Carp","Cave Eel","Echo Bass","Star Salmon","Moon Sturgeon"]},
+  {name:"Coralshard Reef",      kind:"Shallow reef shelf",hue:"#ff6fa5", sky:["#7a4a3a","#e8a06a"], boss:"Thronebreaker Serpent",
+   speciesNames:["Coral Damsel","Shard Wrasse","Anemone Clown","Reef Goby","Pearl Angelfish","Lagoon Tang","Sponge Puffer","Crown Butterfly","Urchin Blenny","Tide Surgeon","Royal Parrotfish","Throne Grouper"]},
+  {name:"Frostbite Fjord",      kind:"Glacial inlet",     hue:"#a8e6ff", sky:["#1c3550","#5c86ad"], boss:"Winter's Last Breath",
+   speciesNames:["Ice Minnow","Snow Dace","Fjord Perch","Glacier Trout","Frost Pike","Aurora Koi","Rime Guppy","Berg Carp","Crevasse Eel","White Bass","Cold Salmon","Winter Sturgeon"]},
+  {name:"The Sunken Cathedral", kind:"Drowned nave",      hue:"#e8c476", sky:["#2e2a18","#6e5c2e"], boss:"The Drowned Bell Saint",
+   speciesNames:["Vestry Minnow","Candle Dace","Nave Perch","Hymn Trout","Spire Pike","Relic Koi","Incense Guppy","Crypt Carp","Bell Eel","Choir Bass","Pilgrim Salmon","Saint Sturgeon"]},
+  {name:"Starfall Reservoir",   kind:"Meteor crater lake",hue:"#c792ff", sky:["#1d1440","#4a2e7a"], boss:"Starfall Devourer",
+   speciesNames:["Comet Minnow","Meteor Dace","Crater Perch","Nebula Trout","Orbit Pike","Nova Koi","Dusttail Guppy","Impact Carp","Void Eel","Pulsar Bass","Galaxy Salmon","Devourer Sturgeon"]}
+];
+const LEGENDARY = WATERS.map((w,i)=>({name:w.boss, water:i, value:4000+i*1200}));
+const BAITS = ["Worm","Corn Kernel","Bread Crumb","Cricket","Minnow Lure","Shrimp","Squid Strip","Glow Grub",
+  "Coral Crab","Cheese Cube","Honey Fly","Silver Spoon","Nightcrawler","Crab Cake","Pearl Jig","Ember Fly",
+  "Frost Moth","Bell Chime Lure","Star Anise Dough","Kelp Wrap","Bloodworm","Golden Spinner","Tide Pearl","Ledger Bait"]
+  .map((name,i)=>({name, tier:Math.floor(i/6), price:10+i*15, depth:i%4}));
+const RODS = ["Twig Rod","Bamboo Rod","Dockside Rod","River Rod","Tideglass Rod","Reef Rod","Fjord Rod",
+  "Cathedral Rod","Starfall Rod","Ledger Rod","Serpent Rod","Tidelight Rod"]
+  .map((name,i)=>({name, power:1+i*0.35, price:i*i*180}));
+const CONTRACT_KINDS = [
+  "Land {n} fish from the {depth} zone","Earn {n} coins in one day",
+  "Log {n} new species","Catch {n} Rare-or-better fish"];
+const CONTRACTS = Array.from({length:CONTRACT_COUNT},(_,i)=>{
+  const n = [2,300,2,1][i%4] + Math.floor(i/4)*[1,250,1,1][i%4];
+  return {id:i+1, kind:i%4, n, depth:i%4, reward:150+i*60,
+          text:CONTRACT_KINDS[i%4].replace("{n}",n).replace("{depth}",DEPTHS[i%4].name)};
+});
+const SPECIES = [];
+WATERS.forEach((w,wi)=>w.speciesNames.forEach((name,si)=>{
+  const rarity = si<5?0:si<8?1:si<10?2:si<11?3:4;
+  SPECIES.push({name, water:wi, rarity, homeDepth:(si+wi)%4,
+    value:Math.round((8+si*7+wi*3)*RARITIES[rarity].value),
+    size:(0.2+((si*37+wi*11)%40)/10).toFixed(1)});
+}));
+
+/* ---------------- state ---------------- */
+function freshState(){
+  return {screen:"map", water:4, day:1, tide:9, coins:600, casts:0, dayCasts:0,
+    dayCoins:0, logged:{}, bait:8, rod:4, ownedBaits:[0,1,2,3,4,5,6,7,8],
+    ownedRods:[0,1,2,3,4], contract:0, depthCount:0, newSpecies:0,
+    rareCount:0, weather:0, phase:"idle", tension:0, fishProgress:0, hooked:null,
+    message:"", ledger:[], holding:false, surge:0};
+}
+let S = freshState();
+try{ const raw = localStorage.getItem("tidelight-ledger-save");
+     if(raw && !DEMO) S = Object.assign(freshState(), JSON.parse(raw)); }catch(e){}
+function persist(){ if(!DEMO) try{ localStorage.setItem("tidelight-ledger-save", JSON.stringify(S)); }catch(e){} }
+if(DEMO){
+  S.day=3; S.tide=18; S.coins=2480; S.casts=57; S.dayCasts=19; S.dayCoins=940;
+  S.weather=2; S.contract=2; S.depthCount=2; S.ledger=[[1,1180,14],[2,4000,24]];
+  SPECIES.forEach((sp,i)=>{ if(i%5!==4 && sp.water!==7) S.logged[sp.name]=1; });
+  S.screen = DEMO_SCREEN;
+  if(DEMO_SCREEN==="catch"){ S.hooked = SPECIES.find(s=>s.name==="Pearl Angelfish"); S.phase="caught"; }
+  if(DEMO_SCREEN==="fish"){ S.phase="reel"; S.tension=56; S.fishProgress=46; S.surge=1;
+    S.hooked = SPECIES.find(s=>s.name==="Throne Grouper"); }
+}
+const loggedCount = ()=>Object.keys(S.logged).length;
+const tidePhase = ()=>["Low Slack","Rising","High Flood","Dusk Flood","Ebbing","Night Slack"][Math.floor(S.tide/4)%6];
+function migratedDepth(sp){ return (sp.homeDepth + Math.floor(S.tide/4)) % 4; }
+function speciesWeight(sp, depth){
+  const d = migratedDepth(sp);
+  let w = RARITIES[sp.rarity].weight;
+  if(d===depth) w *= 6; else if(Math.abs(d-depth)===1) w *= 1.2; else w *= 0.08;
+  if(BAITS[S.bait].depth===d) w *= 1.8;
+  w *= (BAITS[S.bait].tier>=sp.rarity) ? 1.5 : 0.4;
+  return w * WEATHERS[S.weather].bite;
+}
+function advanceTide(){
+  S.tide++; S.casts++; S.dayCasts++;
+  if(S.tide>=TIDE_HOURS){ S.tide=0; S.ledger.push([S.day,S.dayCoins,S.dayCasts]); S.day++;
+    S.dayCoins=0; S.dayCasts=0; S.weather=(S.weather+1+((S.day*7)%3))%WEATHERS.length; }
+}
+function contractProgress(){
+  const c = CONTRACTS[S.contract]; if(!c) return [0,0];
+  const have = [S.depthCount, S.dayCoins, S.newSpecies, S.rareCount][c.kind];
+  return [Math.min(have,c.n), c.n];
+}
+function checkContract(){
+  const c = CONTRACTS[S.contract]; if(!c) return;
+  const [have,need] = contractProgress();
+  if(have>=need){ S.coins += c.reward; S.message = "Contract #"+c.id+" complete! +"+c.reward+" coins";
+    S.contract++; S.depthCount=0; S.newSpecies=0; S.rareCount=0; }
+}
+function cast(depth){
+  if(S.phase!=="idle") return;
+  advanceTide();
+  const pool = SPECIES.filter(sp=>sp.water===S.water);
+  let total = 0; const weights = pool.map(sp=>{ const w=speciesWeight(sp,depth); total+=w; return w; });
+  let roll = Math.random()*total, pick = pool[0];
+  for(let i=0;i<pool.length;i++){ roll-=weights[i]; if(roll<=0){ pick=pool[i]; break; } }
+  // legendary boss: rare, only in its migrated depth with a top-tier bait
+  const boss = LEGENDARY[S.water];
+  if(depth===(S.water+Math.floor(S.tide/4))%4 && BAITS[S.bait].tier>=3 && Math.random()<0.04)
+    pick = {name:boss.name, water:S.water, rarity:4, value:boss.value, size:"9.9", boss:true};
+  S.hooked = pick; S.phase="reel"; S.tension=30; S.fishProgress=10; S.surge=0;
+  S.message = "Something takes the "+BAITS[S.bait].name+" in the "+DEPTHS[depth].name+"…";
+  persist();
+}
+function landFish(){
+  const sp = S.hooked; if(!sp) return;
+  const isNew = !S.logged[sp.name];
+  S.logged[sp.name]=1; S.coins += sp.value; S.dayCoins += sp.value;
+  if(isNew) S.newSpecies++;
+  if(sp.rarity>=2) S.rareCount++;
+  if(migratedDepth(sp)===CONTRACTS[S.contract]?.depth) S.depthCount++;
+  S.phase="caught";
+  S.message = "Landed "+sp.name+" ("+RARITIES[sp.rarity].name+", "+sp.size+" kg) — +"+sp.value+" coins"+(isNew?" · NEW SPECIES LOGGED":"");
+  checkContract(); persist();
+}
+function loseFish(why){ S.phase="idle"; S.hooked=null; S.message=why; persist(); }
+
+/* ---------------- drawing helpers ---------------- */
+function rect(x,y,w,h,fill){ ctx.fillStyle=fill; ctx.fillRect(x,y,w,h); }
+function panel(x,y,w,h,fill,stroke){ rect(x,y,w,h,fill||"rgba(6,24,42,0.88)");
+  if(stroke){ ctx.strokeStyle=stroke; ctx.lineWidth=2; ctx.strokeRect(x,y,w,h); } }
+function text(t,x,y,size,color,align,weight){
+  ctx.font=(weight?weight+" ":"")+size+"px Georgia, serif";
+  ctx.fillStyle=color||"#eaf4ff"; ctx.textAlign=align||"left"; ctx.textBaseline="alphabetic";
+  ctx.fillText(t,x,y);
+}
+function fishShape(x,y,s,color,flip){
+  ctx.save(); ctx.translate(x,y); ctx.scale(flip?-s:s,s);
+  ctx.fillStyle=color; ctx.beginPath();
+  ctx.ellipse(0,0,26,12,0,0,Math.PI*2); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(-22,0); ctx.lineTo(-40,-14); ctx.lineTo(-40,14); ctx.closePath(); ctx.fill();
+  ctx.fillStyle="rgba(255,255,255,0.75)";
+  [-8,2,12].forEach(dx=>ctx.fillRect(dx,-10,4,20));
+  ctx.fillStyle="#0a1c30"; ctx.beginPath(); ctx.arc(15,-3,3,0,Math.PI*2); ctx.fill();
+  ctx.restore();
+}
+function tideChart(x,y,w,h){
+  panel(x,y,w,h,"rgba(6,24,42,0.92)","#3f7ea6");
+  text("TIDE CHART",x+14,y+24,16,"#ffd166","left","bold");
+  text(String(S.tide).padStart(2,"0")+":00 · "+tidePhase(),x+w-14,y+24,16,"#eaf4ff","right","bold");
+  const bw=(w-28)/24;
+  for(let i=0;i<24;i++){
+    const level=0.35+0.6*Math.abs(Math.sin(i/24*Math.PI*2));
+    const bh=(h-58)*level;
+    rect(x+14+i*bw, y+h-24-bh, bw-2, bh, i===S.tide?"#ffd166":"#3f8fc2");
+  }
+  text("0",x+14,y+h-6,11,"#9fc6e0"); text("6",x+14+6*bw,y+h-6,11,"#9fc6e0");
+  text("12",x+14+12*bw,y+h-6,11,"#9fc6e0"); text("18",x+14+18*bw,y+h-6,11,"#9fc6e0");
+}
+function header(){
+  rect(0,0,W,78,"#06182b");
+  text("TIDELIGHT LEDGER",28,36,28,"#ffd166","left","bold");
+  const we=WEATHERS[S.weather];
+  text("Day "+S.day+" · "+String(S.tide).padStart(2,"0")+":00 · "+tidePhase()+" · "+we.icon+" "+we.name,28,62,16,"#cfe8ff");
+  text("◉ "+S.coins+" coins",560,36,24,"#ffe9a8","center","bold");
+  text("Today +"+S.dayCoins+" · casts "+S.casts+" · logged "+loggedCount()+"/96",560,62,15,"#cfe8ff","center");
+  const c=CONTRACTS[S.contract];
+  if(c){ const [have,need]=contractProgress();
+    text("▸ Contract #"+c.id+": "+c.text+"  ("+have+"/"+need+")",800,32,15,"#a8e6c9");
+    text("Legendary: "+WATERS[S.water].boss,800,56,14,"#ffd166");
+  }
+  [["Map",1136],["Log",1208]].forEach(([label,x])=>{
+    panel(x,14,58,48,S.screen===label.toLowerCase()?"#1d5c86":"#0d2c48","#57c7e3");
+    text(label,x+29,45,17,"#eaf4ff","center","bold");
+  });
+}
+function drawMap(){
+  const g=ctx.createLinearGradient(0,78,0,H); g.addColorStop(0,"#0d3a5c"); g.addColorStop(1,"#07182b");
+  ctx.fillStyle=g; ctx.fillRect(0,78,W,H-78);
+  text("The tide writes the map.",40,140,44,"#ffffff","left","bold");
+  text("Every cast advances the tide clock. Species migrate between depth zones by tide phase —",40,172,19,"#cfe8ff");
+  text("so the best spot and bait change every tide-hour. Read the chart, or catch only commons.",40,198,19,"#cfe8ff");
+  tideChart(820,96,420,116);
+  WATERS.forEach((w,i)=>{
+    const x=40+(i%4)*305, y=228+Math.floor(i/4)*196, sel=i===S.water;
+    panel(x,y,285,176,sel?"rgba(20,70,110,0.95)":"rgba(8,34,58,0.92)",sel?"#ffd166":"#2e6b8f");
+    text(w.name,x+16,y+34,21,"#ffffff","left","bold");
+    text(w.kind,x+16,y+58,15,w.hue);
+    ctx.fillStyle=w.hue; ctx.beginPath(); ctx.arc(x+238,y+44,24,0,Math.PI*2); ctx.fill();
+    ctx.strokeStyle="rgba(180,225,255,0.55)"; ctx.lineWidth=2;
+    for(let r=0;r<3;r++){ ctx.beginPath();
+      for(let px=0;px<=253;px+=16) ctx.lineTo(x+16+px, y+96+r*22+Math.sin(px/28+r)*4);
+      ctx.stroke(); }
+    fishShape(x+70,y+104,0.8,w.hue,false); fishShape(x+150,y+128,0.65,"#eaf4ff",true);
+    fishShape(x+215,y+100,0.55,w.hue,false);
+    const logged=SPECIES.filter(sp=>sp.water===i&&S.logged[sp.name]).length;
+    text("Species logged "+logged+"/12 · Boss: "+w.boss,x+16,y+164,13,"#cfe8ff");
+  });
+  panel(40,636,1200,56,"rgba(6,24,42,0.92)","#2e6b8f");
+  const led=S.ledger.map(l=>"Day "+l[0]+" +"+l[1]+" coins ("+l[2]+" fish)").join("  ·  ");
+  text("Day ledger:  "+(led||"no days closed yet")+"  ·  Now biting best in "+WATERS[S.water].name+
+       " — click a water, then cast by depth. Bait [B], rod [R].",60,671,16,"#ffe9a8");
+}
+
+function bestBiting(){
+  const pool=SPECIES.filter(sp=>sp.water===S.water);
+  let best=pool[0], bw=-1;
+  pool.forEach(sp=>{ const w=speciesWeight(sp,migratedDepth(sp)); if(w>bw){bw=w;best=sp;} });
+  return best;
+}
+function drawFish(){
+  const w=WATERS[S.water];
+  const sky=ctx.createLinearGradient(0,78,0,430); sky.addColorStop(0,w.sky[0]); sky.addColorStop(1,w.sky[1]);
+  ctx.fillStyle=sky; ctx.fillRect(0,78,W,352);
+  ctx.fillStyle="rgba(255,255,255,0.85)";
+  [[660,120,70],[1010,180,90],[420,150,55]].forEach(([x,y,r])=>{
+    ctx.beginPath(); ctx.ellipse(x,y,r,r*0.32,0,0,Math.PI*2); ctx.fill(); });
+  // water body with depth zones
+  const sea=ctx.createLinearGradient(0,430,0,H); sea.addColorStop(0,"#14608f"); sea.addColorStop(1,"#06263f");
+  ctx.fillStyle=sea; ctx.fillRect(0,430,W,H-430);
+  DEPTHS.forEach((d,i)=>{ rect(d.x0,430,d.x1-d.x0,H-430,d.color);
+    panel(d.x0+14,656,d.x1-d.x0-28,44,CONTRACTS[S.contract]?.depth===i?"#6e5c1e":"rgba(6,24,42,0.9)","#57c7e3");
+    text(d.name.toUpperCase(),(d.x0+d.x1)/2,685,17,"#ffffff","center","bold"); });
+  ctx.strokeStyle="rgba(220,245,255,0.8)"; ctx.lineWidth=3; ctx.beginPath();
+  for(let px=0;px<=W;px+=20) ctx.lineTo(px,430+Math.sin(px/46+S.casts)*4);
+  ctx.stroke();
+  // fish silhouettes at their migrated depths
+  SPECIES.filter(sp=>sp.water===S.water).forEach((sp,i)=>{
+    const d=DEPTHS[migratedDepth(sp)];
+    const x=d.x0+40+((i*67)%Math.max(60,(d.x1-d.x0-90)));
+    const y=478+((i*53)%150);
+    fishShape(x,y,0.55+sp.rarity*0.14,RARITIES[sp.rarity].color,i%2===0);
+  });
+  // dock, boat, angler
+  rect(0,452,360,16,"#5c3d24"); rect(40,468,18,90,"#4a3018"); rect(300,468,18,90,"#4a3018");
+  ctx.fillStyle="#7a4a26"; ctx.beginPath();
+  ctx.moveTo(96,528); ctx.lineTo(300,528); ctx.lineTo(262,566); ctx.lineTo(134,566); ctx.closePath(); ctx.fill();
+  text("S.S. LEDGER",198,550,15,"#ffe9a8","center","bold");
+  ctx.strokeStyle="#1c1c28"; ctx.lineWidth=7; ctx.beginPath();
+  ctx.moveTo(238,452); ctx.lineTo(222,404); ctx.moveTo(238,452); ctx.lineTo(262,404); ctx.stroke();
+  rect(232,352,20,56,"#c2452e");
+  ctx.fillStyle="#e8b98a"; ctx.beginPath(); ctx.arc(242,336,15,0,Math.PI*2); ctx.fill();
+  ctx.fillStyle="#1e6b4a"; ctx.beginPath(); ctx.ellipse(242,324,30,8,0,0,Math.PI*2); ctx.fill();
+  rect(228,300,28,26,"#1e6b4a");
+  ctx.strokeStyle="#2e1c10"; ctx.lineWidth=5; ctx.beginPath();
+  ctx.moveTo(250,372); ctx.quadraticCurveTo(380,300,520,352); ctx.stroke();
+  const hookX = S.phase==="reel" ? 820 : 520, hookY = S.phase==="reel" ? 520 : 438;
+  ctx.strokeStyle="rgba(255,255,255,0.9)"; ctx.lineWidth=2; ctx.beginPath();
+  ctx.moveTo(520,352); ctx.quadraticCurveTo(700,430,hookX,hookY); ctx.stroke();
+  if(S.hooked && S.phase!=="idle") fishShape(hookX,hookY,1.5,RARITIES[S.hooked.rarity].color,true);
+  // info panels
+  panel(16,96,430,104,"rgba(6,24,42,0.92)","#2e6b8f");
+  text(w.name,32,130,26,"#ffffff","left","bold");
+  const we=WEATHERS[S.weather], bb=bestBiting();
+  text(we.icon+" "+we.name+" — "+we.note,32,156,15,"#cfe8ff");
+  text("Now biting: "+bb.name+" · "+DEPTHS[migratedDepth(bb)].name+" · bait "+BAITS[S.bait].name,32,180,15,"#a8e6c9");
+  text("Boss here: "+w.boss+" ("+LEGENDARY[S.water].value+" coins)",32,198,14,"#ffd166");
+  panel(16,212,250,44,"#0d3a5c","#57c7e3");
+  text("Bait: "+BAITS[S.bait].name+"  (B)",141,240,16,"#ffffff","center");
+  panel(278,212,250,44,"#0d3a5c","#57c7e3");
+  text("Rod: "+RODS[S.rod].name+"  (R)",403,240,16,"#ffffff","center");
+  tideChart(872,96,392,108);
+  if(S.phase==="reel"){
+    if(S.surge) text("IT SURGES!",760,452,26,"#ffd166","center","bold");
+    panel(340,556,600,92,"rgba(6,24,42,0.95)","#ffd166");
+    text("REEL! Hold to gain line, release to shed tension — keep the needle in the GREEN.",640,584,17,"#ffffff","center","bold");
+    rect(380,596,520,20,"#c2452e"); rect(553,596,173,20,"#37c978"); rect(727,596,173,20,"#c2452e");
+    rect(380+S.tension*5.2-3,592,6,28,"#ffffff");
+    text("TENSION "+Math.round(S.tension),380,640,14,"#ffb3a8","left","bold");
+    rect(520,626,380,12,"#123a5c"); rect(520,626,380*S.fishProgress/100,12,"#57c7e3");
+    text("FISH "+Math.round(S.fishProgress)+"%",900,640,14,"#cfe8ff","right","bold");
+  } else if(S.phase==="caught" && S.hooked){
+    drawCatchCard();
+  } else {
+    panel(340,556,600,64,"rgba(6,24,42,0.92)","#2e6b8f");
+    text(S.message||"Click a depth zone (or press 1–4) to cast. Each cast advances the tide.",
+         640,594,17,"#ffe9a8","center");
+  }
+}
+function drawCatchCard(){
+  const sp=S.hooked;
+  panel(340,180,600,360,"rgba(6,24,42,0.96)","#ffd166");
+  text("CAUGHT!",640,232,36,"#ffd166","center","bold");
+  fishShape(640,310,2.6,RARITIES[sp.rarity].color,false);
+  text(sp.name,640,392,32,"#ffffff","center","bold");
+  text(RARITIES[sp.rarity].name+" · "+sp.size+" kg · "+WATERS[sp.water].name,640,424,18,RARITIES[sp.rarity].color,"center");
+  text("+"+sp.value+" coins · species logged "+loggedCount()+"/96",640,456,18,"#a8e6c9","center");
+  text("Click or press Space to cast again — the tide has moved.",640,500,16,"#cfe8ff","center");
+}
+function drawLog(){
+  rect(0,78,W,H-78,"#0a2c48");
+  text("The Ledger — species log, contracts & shop",40,132,34,"#ffffff","left","bold");
+  text("Logged "+loggedCount()+"/96 species · "+S.coins+" coins · Day "+S.day+" · "+tidePhase(),40,162,17,"#cfe8ff");
+  WATERS.forEach((w,i)=>{
+    const x=40+(i%4)*305, y=186+Math.floor(i/4)*150;
+    panel(x,y,285,134,"rgba(8,34,58,0.92)","#2e6b8f");
+    text(w.name,x+14,y+28,17,"#ffffff","left","bold");
+    SPECIES.filter(sp=>sp.water===i).forEach((sp,j)=>{
+      const got=!!S.logged[sp.name];
+      text((got?"✓ ":"· ")+sp.name,x+14+(j%2)*142,y+52+Math.floor(j/2)*15,11,
+           got?RARITIES[sp.rarity].color:"#5c7a92");
+    });
+  });
+  panel(40,500,590,190,"rgba(6,24,42,0.92)","#2e6b8f");
+  text("Contracts",60,532,20,"#ffd166","left","bold");
+  CONTRACTS.slice(Math.max(0,S.contract-1),S.contract+4).forEach((c,i)=>{
+    const done=c.id<=S.contract, cur=c.id===S.contract+1;
+    const [have,need]=cur?contractProgress():[done?c.n:0,c.n];
+    text((done?"✓":cur?"▸":"·")+" #"+c.id+" "+c.text+" ("+have+"/"+need+") — "+c.reward+"c",
+         60,562+i*30,15,done?"#7fe0a8":cur?"#ffffff":"#9fc6e0");
+  });
+  panel(650,500,590,190,"rgba(6,24,42,0.92)","#2e6b8f");
+  text("Shop — baits [B] & rods [R] cycle owned; buy next with [Shift+B]/[Shift+R]",670,532,17,"#ffd166","left","bold");
+  text("Bait: "+BAITS[S.bait].name+" (tier "+BAITS[S.bait].tier+", loves "+DEPTHS[BAITS[S.bait].depth].name+")",670,566,16,"#ffffff");
+  text("Owned baits: "+S.ownedBaits.length+"/24 · next: "+(BAITS[S.ownedBaits.length]?.name||"—")+
+       " "+(BAITS[S.ownedBaits.length]?.price??"")+"c",670,592,15,"#cfe8ff");
+  text("Rod: "+RODS[S.rod].name+" (power "+RODS[S.rod].power.toFixed(2)+")",670,626,16,"#ffffff");
+  text("Owned rods: "+S.ownedRods.length+"/12 · next: "+(RODS[S.ownedRods.length]?.name||"—")+
+       " "+(RODS[S.ownedRods.length]?.price??"")+"c",670,652,15,"#cfe8ff");
+  const led=S.ledger.map(l=>"Day "+l[0]+" +"+l[1]+"c ("+l[2]+" fish)").join(" · ");
+  text("Day ledger: "+(led||"—"),670,680,14,"#ffe9a8");
+}
+
+/* ---------------- input & loop ---------------- */
+function cycleBait(buy){
+  if(buy){ const nxt=BAITS[S.ownedBaits.length];
+    if(nxt && S.coins>=nxt.price){ S.coins-=nxt.price; S.ownedBaits.push(S.ownedBaits.length);
+      S.bait=S.ownedBaits.length-1; S.message="Bought "+nxt.name; } }
+  else S.bait=S.ownedBaits[(S.ownedBaits.indexOf(S.bait)+1)%S.ownedBaits.length];
+  persist();
+}
+function cycleRod(buy){
+  if(buy){ const nxt=RODS[S.ownedRods.length];
+    if(nxt && S.coins>=nxt.price){ S.coins-=nxt.price; S.ownedRods.push(S.ownedRods.length);
+      S.rod=S.ownedRods.length-1; S.message="Bought "+nxt.name; } }
+  else S.rod=S.ownedRods[(S.ownedRods.indexOf(S.rod)+1)%S.ownedRods.length];
+  persist();
+}
+function press(x,y){
+  if(y<78){ if(x>=1136&&x<1194) S.screen="map"; if(x>=1208) S.screen="log"; return; }
+  if(S.screen==="map"){
+    WATERS.forEach((w,i)=>{ const cx=40+(i%4)*305, cy=228+Math.floor(i/4)*196;
+      if(x>=cx&&x<cx+285&&y>=cy&&y<cy+176){ S.water=i; S.screen="fish"; S.phase="idle"; } });
+  } else if(S.screen==="fish"){
+    if(S.phase==="caught"){ S.phase="idle"; S.hooked=null; }
+    else if(S.phase==="idle"){ const d=DEPTHS.findIndex(dd=>x>=dd.x0&&x<dd.x1&&y>430);
+      if(d>=0) cast(d); }
+    else if(S.phase==="reel") S.holding=true;
+  } else if(S.screen==="log"){ S.screen="map"; }
+  persist();
+}
+canvas.addEventListener("mousedown",e=>{
+  const r=canvas.getBoundingClientRect();
+  press((e.clientX-r.left)*W/r.width,(e.clientY-r.top)*H/r.height);
+});
+canvas.addEventListener("mouseup",()=>{ S.holding=false; });
+window.addEventListener("keydown",e=>{
+  const k=e.key.toLowerCase();
+  if(k==="m") S.screen="map";
+  else if(k==="l") S.screen="log";
+  else if(k==="b") cycleBait(e.shiftKey);
+  else if(k==="r") cycleRod(e.shiftKey);
+  else if(k>="1"&&k<="4"&&S.screen==="fish"&&S.phase==="idle") cast(Number(k)-1);
+  else if(k===" "){ e.preventDefault();
+    if(S.phase==="caught"){ S.phase="idle"; S.hooked=null; }
+    else if(S.phase==="reel") S.holding=true;
+    else if(S.screen==="fish") cast(migratedDepth(bestBiting())); }
+  persist();
+});
+window.addEventListener("keyup",e=>{ if(e.key===" ") S.holding=false; });
+let last=0;
+function frame(t){
+  const dt=Math.min(50,t-last||16); last=t;
+  if(S.phase==="reel" && !DEMO){
+    const power=RODS[S.rod].power, rarity=S.hooked?S.hooked.rarity:0;
+    S.surge = (Math.floor(t/1400)%3===0) ? 1 : 0;
+    if(S.holding){ S.tension+=dt*0.045*(1+rarity*0.25)*(S.surge?1.7:1);
+      S.fishProgress+=dt*0.028*power*(S.tension>82?0.3:1); }
+    else { S.tension-=dt*0.05; S.fishProgress-=dt*0.006; }
+    S.tension=Math.max(0,Math.min(110,S.tension));
+    if(S.tension>=100) loseFish("The line snaps! Ease off when it surges.");
+    else if(S.fishProgress>=100) landFish();
+    else if(S.fishProgress<=-5) loseFish("It shakes the hook and is gone.");
+  }
+  rect(0,0,W,H,"#07182b");
+  if(S.screen==="map") drawMap();
+  else if(S.screen==="log") drawLog();
+  else drawFish();
+  header();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body></html>
